@@ -21,7 +21,15 @@ public class ZoneTest {
     @Test public void ignoreBadFixes() {
         assertFalse(Zone.inside(5,500,15001,5));
         assertFalse(Zone.inside(5,500,-1,5));
-        assertFalse(Zone.inside(5,500,0,101));
         assertFalse(Zone.inside(5,500,0,0));
+        assertFalse(Zone.inside(-1,500,0,5));
+    }
+    @Test public void roughFixRingsWhenCertain() {
+        // ±150 m fix at the stop: certain inside a 1 km zone, not a 300 m one
+        // unless the whole accuracy circle fits.
+        assertTrue(Zone.inside(0,1000,0,150));
+        assertTrue(Zone.inside(100,300,0,150));
+        assertFalse(Zone.inside(200,300,0,150));
+        assertFalse(Zone.inside(5,500,0,600));
     }
 }

@@ -16,4 +16,8 @@ android {
     }
 }
 
-dependencies { testImplementation 'junit:junit:4.13.2' }
+dependencies {
+    // OpenStreetMap map picker only; the alarm itself needs no network.
+    implementation 'org.osmdroid:osmdroid-android:6.1.20'
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -8,6 +8,7 @@ import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.location.*;
 import android.media.AudioManager;
+import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -23,7 +24,8 @@ public class MainActivity extends Activity implements LocationListener {
     private SharedPreferences prefs;
     private LocationManager gps;
     private TextView distance,state,home,volume;
-    private Button start,test,here,edit;
+    private Button start,test,here,edit,mapBtn,battery;
+    private float bestAccuracy=-1;
     private String pending;
     private boolean locating;
     private ZoneDial dial;
@@ -32,7 +34,7 @@ public class MainActivity extends Activity implements LocationListener {
     };
     private final Runnable timeout=()->{
         cancelFix();
-        toast("No reliable GPS. Try outdoors or enter coordinates.");
+        toast("No reliable GPS. Try outdoors, or choose home on the map.");
     };
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
     private GradientDrawable bg(int c,int r){
@@ -99,7 +101,10 @@ public class MainActivity extends Activity implements LocationListener {
         LinearLayout buttons=box(true);
         here=action("Save current GPS",()->{if(locating) cancelFix();else request("capture");});
         edit=action("Coordinates",()->coordinates(null,null));
-        across(buttons,here);across(buttons,edit);put(stop,buttons,12);put(page,stop,14);
+        across(buttons,here);across(buttons,edit);put(stop,buttons,12);
+        mapBtn=action("Choose on map · မြေပုံပေါ် ရွေးပါ",
+            ()->startActivity(new Intent(this,MapActivity.class)));
+        put(stop,mapBtn,8);put(page,stop,14);
         put(page,label("Wake me within",16,INK,true),20);
         LinearLayout row=box(true);
         for(int i=0;i<ranges.length;i++){
@@ -119,6 +124,12 @@ public class MainActivity extends Activity implements LocationListener {
         test=action("Test sound & vibration · 5s",()->request(TripService.TEST));
         put(page,test,10);
         volume=label("",13,GREEN,true);put(page,volume,12);
+        battery=action("Allow unrestricted battery · GPS မရပ်အောင်",()->{
+            try{startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:"+getPackageName())));}
+            catch(RuntimeException e){toast("Open Settings → Apps → WakeMe → Battery → Unrestricted.");}
+        });
+        put(page,battery,10);
         put(page,label("ဆင်းမယ့်နေရာမှာ GPS ကို တစ်ခါသိမ်းပါ။ ဖယ်ရီပေါ်တက်ရင် Start alarm နှိပ်ပါ။",14,INK,false),10);
         put(page,label("Straight-line distance. Starts ringing immediately if already inside the zone. Check alarm volume and Do Not Disturb before you sleep.",13,MUTED,false),8);
         setContentView(scroll);
@@ -127,9 +138,10 @@ public class MainActivity extends Activity implements LocationListener {
         boolean active=TripService.active;
         float m=TripService.meters;
         distance.setText(TripService.ringing?"Wake up!":m<0?"—":TripService.format(m));
-        state.setText(locating?"Finding your stop…":TripService.status);
+        state.setText(locating?"Finding GPS…"+(bestAccuracy>0?" ±"+Math.round(bestAccuracy)+" m":"")
+            :TripService.status);
         dial.invalidate();
-        home.setText(prefs.contains("lat")?prefs.getString("lat","")+", "+prefs.getString("lon",""):"Save your stop here or enter its coordinates.");
+        home.setText(prefs.contains("lat")?prefs.getString("lat","")+", "+prefs.getString("lon",""):"Save your stop here, pick it on the map, or enter its coordinates.");
         here.setText(locating?"Cancel GPS":"Save current GPS");
         int radius=prefs.getInt("radius",1000);
         for(int i=0;i<choices.length;i++){
@@ -143,7 +155,11 @@ public class MainActivity extends Activity implements LocationListener {
         start.setEnabled(!locating);start.setAlpha(locating?.5f:1);
         test.setVisibility(active||locating?View.GONE:View.VISIBLE);
         here.setEnabled(!active);edit.setEnabled(!active&&!locating);
+        mapBtn.setEnabled(!active&&!locating);
         here.setAlpha(active?.45f:1);edit.setAlpha(edit.isEnabled()?1:.45f);
+        mapBtn.setAlpha(mapBtn.isEnabled()?1:.45f);
+        boolean exempt=getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+        battery.setVisibility(exempt?View.GONE:View.VISIBLE);
         AudioManager audio=getSystemService(AudioManager.class);
         int current=audio.getStreamVolume(AudioManager.STREAM_ALARM);
         volume.setText(current==0?"Alarm volume is muted!":"Alarm volume  "+current+" / "+audio.getStreamMaxVolume(AudioManager.STREAM_ALARM));
@@ -157,9 +173,17 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if("capture".equals(action)){
             if(!gpsReady())return;
-            locating=true;update();
-            gps.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,0f,this);
-            ui.postDelayed(timeout,90000);return;
+            Location seed=TripService.lastKnown(gps);
+            if(seed!=null&&TripService.ageMs(seed)<=30000&&seed.getAccuracy()>0&&seed.getAccuracy()<=50){
+                coordinates(Double.toString(seed.getLatitude()),Double.toString(seed.getLongitude()));
+                return;
+            }
+            locating=true;bestAccuracy=-1;update();
+            for(String provider:TripService.providers()){
+                try{gps.requestLocationUpdates(provider,1000L,0f,this);}
+                catch(IllegalArgumentException|SecurityException ignored){}
+            }
+            ui.postDelayed(timeout,60000);return;
         }
         if(Build.VERSION.SDK_INT>=33&&!granted(Manifest.permission.POST_NOTIFICATIONS)){
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},2);return;
@@ -179,7 +203,7 @@ public class MainActivity extends Activity implements LocationListener {
         } catch(RuntimeException e){toast("Unable to start. Check permissions.");}
     }
     private boolean gpsReady(){
-        if(gps.isProviderEnabled(LocationManager.GPS_PROVIDER))return true;
+        if(TripService.anyProviderEnabled(gps))return true;
         toast("Enable Location, then try again.");
         startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));return false;
     }
@@ -195,7 +219,7 @@ public class MainActivity extends Activity implements LocationListener {
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void cancelFix(){
         if(locating)gps.removeUpdates(this);
-        locating=false;ui.removeCallbacks(timeout);update();
+        locating=false;bestAccuracy=-1;ui.removeCallbacks(timeout);update();
     }
     private void coordinates(String lat,String lon){
         LinearLayout form=box(false);form.setPadding(dp(22),dp(10),dp(22),0);
@@ -222,10 +246,16 @@ public class MainActivity extends Activity implements LocationListener {
         });
     }
     @Override public void onLocationChanged(Location l){
-        if(!locating||l.getAccuracy()>50||!Zone.usable((SystemClock.elapsedRealtimeNanos()-l.getElapsedRealtimeNanos())/1000000,l.getAccuracy()))return;
+        if(!locating)return;
+        long age=TripService.ageMs(l);
+        if(age<0||age>15000||l.getAccuracy()<=0)return;
+        if(bestAccuracy<0||l.getAccuracy()<bestAccuracy){bestAccuracy=l.getAccuracy();update();}
+        if(l.getAccuracy()>100)return;
         cancelFix();coordinates(Double.toString(l.getLatitude()),Double.toString(l.getLongitude()));
     }
-    @Override public void onProviderDisabled(String p){cancelFix();}
+    @Override public void onProviderDisabled(String p){
+        if(!TripService.anyProviderEnabled(gps))cancelFix();
+    }
     @Override public void onProviderEnabled(String p){}
     @Override public void onStatusChanged(String p,int s,Bundle b){}
     @Override protected void onResume(){super.onResume();ui.post(refresh);}
