@@ -58,9 +58,10 @@ public class MapActivity extends Activity implements MapEventsReceiver {
         super.onCreate(saved);
         prefs=getSharedPreferences("home",MODE_PRIVATE);
         IConfigurationProvider cfg=Configuration.getInstance();
-        cfg.setUserAgentValue(getPackageName());
-        cfg.setOsmdroidBasePath(new File(getCacheDir(),"osmdroid"));
-        cfg.setOsmdroidTileCache(new File(getCacheDir(),"osmdroid/tiles"));
+        // OSM tile servers 403 generic/package-only user agents; identify the app + contact.
+        cfg.setUserAgentValue("WakeMe/1.0 (Android; +https://github.com/Zenn257920/wake-me)");
+        cfg.setOsmdroidBasePath(new File(getCacheDir(),"osmdroid2"));
+        cfg.setOsmdroidTileCache(new File(getCacheDir(),"osmdroid2/tiles"));
 
         LinearLayout page=new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
